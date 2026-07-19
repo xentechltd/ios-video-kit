@@ -1,0 +1,56 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode / iOS
+DerivedData/
+build/
+*.xcuserstate
+**/xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+
+# Keep shared Xcode project files; ignore generated/user-specific content
+*.xcodeproj/*
+!*.xcodeproj/project.pbxproj
+!*.xcodeproj/xcshareddata/
+*.xcworkspace/*
+!*.xcworkspace/contents.xcworkspacedata
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# CocoaPods
+Pods/
+*.podspec.lock
+
+# Carthage
+Carthage/Build/
+
+# IDE
+.idea/
+.vscode/
+
+# Local dev reference (not part of the published library)
+reference-code.swift
+
+# Secrets / env
+.env
+.env.*
+*.pem
+
+# Test artifacts
+*.xcresult
+coverage/
+
+# Logs
+*.log
