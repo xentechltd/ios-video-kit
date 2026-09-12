@@ -19,7 +19,7 @@ Or add to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xentechltd/ios-video-kit.git", from: "1.0.1"),
+    .package(url: "https://github.com/xentechltd/ios-video-kit.git", from: "1.0.2"),
 ],
 ```
 

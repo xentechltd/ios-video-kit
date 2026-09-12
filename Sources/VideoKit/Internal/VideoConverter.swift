@@ -135,35 +135,50 @@ enum VideoConverter {
             exportSession = session
         }
 
-        let progressTimer = DispatchSource.makeTimerSource(queue: .main)
-        progressTimer.schedule(deadline: .now(), repeating: .milliseconds(100))
-        progressTimer.setEventHandler { [weak exportSession] in
+        let durationSeconds = max(CMTimeGetSeconds(try await asset.load(.duration)), 0)
+        let inputFileSize = (try? inputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        let exportStart = Date()
+
+        let progressTimer = Timer(timeInterval: 0.1, repeats: true) { [weak exportSession] timer in
             guard let exportSession else {
-                progressTimer.cancel()
+                timer.invalidate()
                 return
             }
-            if exportSession.status == .waiting || exportSession.status == .exporting {
-                onProgress(exportSession.progress)
-            } else {
-                progressTimer.cancel()
+
+            switch exportSession.status {
+            case .waiting, .exporting:
+                let progress = ConversionProgressEstimator.estimate(
+                    exportProgress: exportSession.progress,
+                    outputURL: outputURL,
+                    inputFileSize: inputFileSize,
+                    durationSeconds: durationSeconds,
+                    elapsedSeconds: Date().timeIntervalSince(exportStart)
+                )
+                onProgress(progress)
+            default:
+                timer.invalidate()
             }
         }
-        progressTimer.resume()
+        RunLoop.main.add(progressTimer, forMode: .common)
 
-        await exportSession.export()
-        progressTimer.cancel()
-
-        switch exportSession.status {
-        case .completed:
-            await MainActor.run {
-                onProgress(1)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            exportSession.exportAsynchronously {
+                progressTimer.invalidate()
+                switch exportSession.status {
+                case .completed:
+                    continuation.resume()
+                case .failed:
+                    continuation.resume(throwing: exportSession.error ?? VideoKitError.conversionFailed(reason: "Export failed"))
+                case .cancelled:
+                    continuation.resume(throwing: VideoKitError.conversionFailed(reason: "Export cancelled"))
+                default:
+                    continuation.resume(throwing: VideoKitError.conversionFailed(reason: "Export failed with unknown error"))
+                }
             }
-        case .failed:
-            throw exportSession.error ?? VideoKitError.conversionFailed(reason: "Export failed")
-        case .cancelled:
-            throw VideoKitError.conversionFailed(reason: "Export cancelled")
-        default:
-            throw VideoKitError.conversionFailed(reason: "Export failed with unknown error")
+        }
+
+        await MainActor.run {
+            onProgress(1)
         }
     }
 

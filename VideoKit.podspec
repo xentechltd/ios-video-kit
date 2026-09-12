@@ -1,6 +1,6 @@
 Pod::Spec.new do |spec|
   spec.name             = "VideoKit"
-  spec.version          = "1.0.1"
+  spec.version          = "1.0.2"
   spec.summary          = "Convert videos to target parameters and upload them to a server."
   spec.description      = <<-DESC
     VideoKit is a Swift library for iOS that converts local video files

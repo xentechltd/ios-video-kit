@@ -24,24 +24,12 @@ enum VideoUploader {
             throw VideoKitError.invalidUploadURL(url)
         }
 
-        let delegate = UploadProgressDelegate(onProgress: onProgress)
-        let session = URLSession(
-            configuration: .default,
-            delegate: delegate,
-            delegateQueue: nil
-        )
-        defer {
-            session.finishTasksAndInvalidate()
-        }
-
         var request = URLRequest(url: uploadURL)
         request.httpMethod = config.method
         request.setValue(config.contentType, forHTTPHeaderField: "Content-Type")
 
-        let fileSize = try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        request.setValue(String(fileSize), forHTTPHeaderField: "Content-Length")
-
-        let (_, response) = try await session.upload(for: request, fromFile: fileURL)
+        let client = UploadClient(onProgress: onProgress)
+        let response = try await client.upload(request: request, fileURL: fileURL)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw VideoKitError.uploadFailed(statusCode: nil, reason: "Invalid response type")
@@ -60,11 +48,55 @@ enum VideoUploader {
     }
 }
 
-private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+/// Upload client that reports incremental progress via `URLSessionTask.progress`.
+///
+/// The async `URLSession.upload(for:fromFile:)` helper often delivers progress in a burst at
+/// the end; an explicit `uploadTask` plus KVO on `Progress.fractionCompleted` is more reliable.
+private final class UploadClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let onProgress: @Sendable (Float) -> Void
+    private var session: URLSession?
+    private var progressObservation: NSKeyValueObservation?
+    private var continuation: CheckedContinuation<URLResponse, Error>?
 
     init(onProgress: @escaping @Sendable (Float) -> Void) {
         self.onProgress = onProgress
+    }
+
+    func upload(request: URLRequest, fileURL: URL) async throws -> URLResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+
+            let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+            self.session = session
+
+            let task = session.uploadTask(with: request, fromFile: fileURL)
+            progressObservation = task.progress.observe(\.fractionCompleted, options: [.new, .initial]) { [weak self] progress, _ in
+                guard let self else { return }
+                let value = Float(progress.fractionCompleted)
+                DispatchQueue.main.async {
+                    self.onProgress(min(max(value, 0), 1))
+                }
+            }
+            task.resume()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        progressObservation?.invalidate()
+        progressObservation = nil
+        defer {
+            self.session = nil
+            session.finishTasksAndInvalidate()
+        }
+
+        if let error {
+            continuation?.resume(throwing: error)
+        } else if let response = task.response {
+            continuation?.resume(returning: response)
+        } else {
+            continuation?.resume(throwing: VideoKitError.uploadFailed(statusCode: nil, reason: "Missing response"))
+        }
+        continuation = nil
     }
 
     func urlSession(
@@ -74,15 +106,10 @@ private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @u
         totalBytesSent: Int64,
         totalBytesExpectedToSend: Int64
     ) {
-        let progress: Float
-        if totalBytesExpectedToSend > 0 {
-            progress = Float(totalBytesSent) / Float(totalBytesExpectedToSend)
-        } else {
-            progress = 0
-        }
-
+        guard totalBytesExpectedToSend > 0 else { return }
+        let value = Float(totalBytesSent) / Float(totalBytesExpectedToSend)
         DispatchQueue.main.async {
-            self.onProgress(progress)
+            self.onProgress(min(max(value, 0), 1))
         }
     }
 }
